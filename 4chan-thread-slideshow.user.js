@@ -1,13 +1,13 @@
 // ==UserScript==
 // @name         _4chan Thread Slideshow
 // @namespace    http://tampermonkey.net/
-// @version      1.3
-// @description  Add slideshow functionality to 4chan threads and 4archive
+// @version      1.4
+// @description  Add slideshow functionality to 4chan, 4archive and FoolFuuka archive threads
 // @updateURL    https://raw.githubusercontent.com/sisichakal/4chan-Thread-Slideshow/main/4chan-thread-slideshow.user.js
 // @downloadURL  https://raw.githubusercontent.com/sisichakal/4chan-Thread-Slideshow/main/4chan-thread-slideshow.user.js
-// @author       You
 // @match        https://boards.4chan.org/*/thread/*
 // @match        https://4archive.org/board/*/thread/*
+// @match        https://archiveofsins.com/*/thread/*
 // @grant        none
 // ==/UserScript==
 
@@ -19,14 +19,54 @@
     let bIsOpen = false;
     let aPreloadedImages = [];
 
-    // Detect current site
-    const bIs4archive = window.location.hostname === '4archive.org';
+    // The three sites publish the same threads in very different markup, so
+    // everything except these adapters is shared. An adapter only says where
+    // its site keeps the nav bar and the full-resolution image links.
+    const SITES = [
+        {
+            key: '4chan',
+            matches: () => location.hostname === 'boards.4chan.org',
+            navBar: () => document.querySelector('.navLinks.desktop'),
+            imageLinks: () => [...document.querySelectorAll('.post')]
+                .map(oPost => oPost.querySelector('.fileText a'))
+                .filter(Boolean),
+        },
+        {
+            key: '4archive',
+            // The first direct <a> child of .fileText is the raw image link.
+            // Every link after it (Google, Yandex, Bing) is a sibling, not a
+            // direct child, so :first-of-type keeps them out.
+            matches: () => location.hostname === '4archive.org',
+            navBar: () => null,
+            imageLinks: () => [...document.querySelectorAll('.file .fileText > a:first-of-type')],
+        },
+        {
+            key: 'foolfuuka',
+            // Recognised by its markup rather than its domain: FoolFuuka runs
+            // archiveofsins and most other 4chan archives, so covering another
+            // one is a single @match line and nothing else.
+            //
+            // a.thread_image_link is the full-resolution file. The filename
+            // link beside it points at the same file, and the reverse-search
+            // links (View Same, Google, iqdb, SauceNAO) carry the thumbnail,
+            // which is why this selector is used instead of a href match.
+            matches: () => document.querySelector('article a.thread_image_link') !== null,
+            navBar: () => document.querySelector('.letters'),
+            imageLinks: () => [...document.querySelectorAll('a.thread_image_link')],
+        },
+    ];
+
+    const SITE = SITES.find(oSite => oSite.matches());
 
     // Create slideshow button
     function createSlideshowButton() {
-        let oAnchor = null;
+        let oAnchor = document.createElement('a');
+        const oNavBar = SITE.navBar();
 
-        if (bIs4archive) {
+        if (oNavBar) {
+            oNavBar.insertBefore(oAnchor, oNavBar.firstChild);
+        } else {
+            // No nav bar to sit in, so the button floats over the page.
             const oWrapper = document.createElement('div');
             oWrapper.style.cssText = `
                 position: fixed;
@@ -34,17 +74,8 @@
                 right: 20px;
                 z-index: 9999;
             `;
-
-            oAnchor = document.createElement('a');
-            oAnchor.href = '#';
             oWrapper.appendChild(oAnchor);
             document.body.appendChild(oWrapper);
-        } else {
-            const oNavLinks = document.querySelector('.navLinks.desktop');
-            if (!oNavLinks) return;
-
-            oAnchor = document.createElement('a');
-            oNavLinks.insertBefore(oAnchor, oNavLinks.firstChild);
         }
 
         oAnchor.id = 'slideshow-btn';
@@ -93,29 +124,14 @@
     function getPostImages() {
         const aResult = [];
 
-        if (bIs4archive) {
-            // Target only the direct first <a> child of .fileText — this is the raw image link.
-            // All subsequent links (Google, Yandex, Bing, ArchivedMoe) are siblings, not direct > a children at position 1.
-            document.querySelectorAll('.file .fileText > a:first-of-type').forEach(oLink => {
-                const url = oLink.href;
-                if (/\.(jpg|jpeg|png|gif|webp)(\?.*)?$/i.test(url)) {
-                    aResult.push(url);
-                }
-            });
-        } else {
-            // 4chan original logic
-            document.querySelectorAll('.post').forEach(oPost => {
-                const oFileTextLink = oPost.querySelector('.fileText a');
-                if (oFileTextLink) {
-                    const url = oFileTextLink.href;
-                    if (/\.(jpg|jpeg|png|gif|webp)$/i.test(url)) {
-                        aResult.push(url);
-                    }
-                }
-            });
-        }
+        SITE.imageLinks().forEach(oLink => {
+            const url = oLink.href;
+            if (/\.(jpg|jpeg|png|gif|webp)(\?.*)?$/i.test(url)) {
+                aResult.push(url);
+            }
+        });
 
-        // Deduplicate
+        // Deduplicate: a thread can quote the same file more than once.
         return [...new Set(aResult)];
     }
 
@@ -539,8 +555,11 @@
         }
     }, { passive: false });
 
-    // Initialise
-    createSlideshowButton();
-    createSlideshowOverlay();
+    // Initialise. An @match can be wider than the adapters, so a page none of
+    // them recognises is left untouched rather than half-wired.
+    if (SITE) {
+        createSlideshowButton();
+        createSlideshowOverlay();
+    }
 
 })();
