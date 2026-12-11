@@ -1,14 +1,18 @@
 // ==UserScript==
 // @name         _4chan Thread Slideshow
 // @namespace    http://tampermonkey.net/
-// @version      1.5
+// @version      1.6
 // @description  Add slideshow functionality to 4chan, 4archive and FoolFuuka archive threads
 // @updateURL    https://raw.githubusercontent.com/sisichakal/4chan-Thread-Slideshow/main/4chan-thread-slideshow.user.js
 // @downloadURL  https://raw.githubusercontent.com/sisichakal/4chan-Thread-Slideshow/main/4chan-thread-slideshow.user.js
 // @match        https://boards.4chan.org/*/thread/*
 // @match        https://4archive.org/board/*/thread/*
 // @match        https://archiveofsins.com/*/thread/*
-// @grant        none
+// @grant        GM_download
+// @connect      i.4cdn.org
+// @connect      is2.4chan.org
+// @connect      archiveofsins.com
+// @connect      4archive.org
 // ==/UserScript==
 
 (function() {
@@ -263,6 +267,8 @@
         const url = aImages[currentIndex];
         const filename = url.split('/').pop().split('?')[0] || `image_${currentIndex + 1}.jpg`;
 
+        // Same-origin files (every archive serves its own) can be read into a
+        // blob and saved without leaving the page.
         fetch(url)
             .then(response => response.blob())
             .then(blob => {
@@ -278,18 +284,42 @@
                 showToast(`Saved: ${filename}`);
                 nextImage();
             })
-            .catch(() => {
-                const oLink = document.createElement('a');
-                oLink.href = url;
-                oLink.download = filename;
-                oLink.target = '_blank';
-                oLink.style.display = 'none';
-                document.body.appendChild(oLink);
-                oLink.click();
-                document.body.removeChild(oLink);
+            .catch(() => saveAcrossOrigins(url, filename));
+    }
+
+    /**
+     * Save a file the page is not allowed to read.
+     *
+     * 4chan keeps its images on i.4cdn.org, which sends no CORS header, so
+     * fetch cannot touch them. A plain <a download> is no answer either: the
+     * download attribute is ignored across origins, so the browser navigates
+     * to the file instead of saving it — which is how clicking save used to
+     * open the image in a tab.
+     *
+     * GM_download goes through Tampermonkey, which is not bound by the page's
+     * origin, and writes straight to disk.
+     */
+    function saveAcrossOrigins(url, filename) {
+        if (typeof GM_download !== 'function') {
+            showToast(`Could not save ${filename}: this file is on another host`);
+            return;
+        }
+
+        showToast(`Saving ${filename}…`);
+        GM_download({
+            url: url,
+            name: filename,
+            saveAs: false,
+            onload: () => {
                 showToast(`Saved: ${filename}`);
                 nextImage();
-            });
+            },
+            onerror: oError => {
+                const sReason = (oError && (oError.error || oError.details)) || 'download refused';
+                showToast(`Could not save ${filename}: ${sReason}`);
+            },
+            ontimeout: () => showToast(`Could not save ${filename}: timed out`),
+        });
     }
 
     // Create slideshow overlay

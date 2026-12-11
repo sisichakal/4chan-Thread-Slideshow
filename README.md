@@ -2,7 +2,7 @@
 
 Userscript turning 4chan, 4archive and FoolFuuka archive threads into a keyboard-driven fullscreen slideshow.
 
-[![Userscript](https://img.shields.io/badge/userscript-v1.5-blue)](4chan-thread-slideshow.user.js) [![License: MIT](https://img.shields.io/badge/license-MIT-brightgreen)](LICENSE) [![No dependencies](https://img.shields.io/badge/dependencies-none-lightgrey)](#how-it-works)
+[![Userscript](https://img.shields.io/badge/userscript-v1.6-blue)](4chan-thread-slideshow.user.js) [![License: MIT](https://img.shields.io/badge/license-MIT-brightgreen)](LICENSE) [![No dependencies](https://img.shields.io/badge/dependencies-none-lightgrey)](#how-it-works)
 
 Threads bury their images behind thumbnails and endless scrolling. This script plays them as a fullscreen slideshow instead.
 
@@ -29,6 +29,17 @@ The reason is as precise as the browser allows, which depends on where the file 
 - **Another host** — 4chan serves its files from `i.4cdn.org`, and the browser blocks the response before the script can read it. The panel says so plainly rather than guessing at a code. The link is there either way, so one click settles it.
 
 HTTP/2 drops the reason phrase, so a bare `429` arrives with an empty `statusText`. Common codes carry their own label for that reason.
+
+## Saving an image
+
+`Ctrl+↓`, or the save button in the toolbar. The file is written to disk; it is never opened in a tab.
+
+Which route it takes depends on the same boundary:
+
+- **Same host as the page** — the file is read into a blob and saved from the page itself.
+- **Another host** — `GM_download` hands it to Tampermonkey, which is not bound by the page's origin.
+
+That second route is why the script asks for `@grant GM_download` and lists each image host under `@connect`. Without it a cross-origin save cannot work at all: `fetch` is refused, and a plain `<a download>` is ignored across origins, so the browser navigates to the file instead of saving it. Adding another archive therefore needs an `@connect` line for the host that serves its files, alongside the `@match`.
 
 ## Where it runs
 
@@ -65,9 +76,11 @@ A page that no adapter recognises is left untouched, since an `@match` can be wi
 - The FoolFuuka adapter was checked against archiveofsins. Other archives running the same software should work unchanged, but none has been tested.
 - 4archive could not be reached while v1.4 was prepared, so its adapter is unchanged from v1.3 by construction rather than retested.
 - A file on another host cannot be diagnosed beyond "no readable answer": a deleted file and a blocked response look identical from the page. Only the link can tell them apart.
+- Tampermonkey asks once before the first cross-origin download, since `GM_download` is a granted API.
 
 ## History
 
+- **v1.6** — saving an image from 4chan opened it in a tab instead of downloading it. `GM_download` now handles files the page may not read, and no failure path opens a tab any more.
 - **v1.5** — a loading panel in the middle of the screen, and a named reason plus a link whenever an image will not load. Preloading now counts failures too, where one dead file used to stop the "preloaded" notification from ever firing.
 - **v1.4** — FoolFuuka archives supported, starting with archiveofsins. Site detection moved from a single boolean to an adapter table, which is what made a third site practical.
 - **v1.3** — 4chan and 4archive.
