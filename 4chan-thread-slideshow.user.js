@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         _4chan Thread Slideshow
 // @namespace    http://tampermonkey.net/
-// @version      1.6
+// @version      1.7
 // @description  Add slideshow functionality to 4chan, 4archive and FoolFuuka archive threads
 // @updateURL    https://raw.githubusercontent.com/sisichakal/4chan-Thread-Slideshow/main/4chan-thread-slideshow.user.js
 // @downloadURL  https://raw.githubusercontent.com/sisichakal/4chan-Thread-Slideshow/main/4chan-thread-slideshow.user.js
@@ -26,6 +26,17 @@
     // Incremented on every navigation. A load or error event that carries an
     // older token belongs to an image the viewer has already left behind.
     let nLoadToken = 0;
+
+    // Every image that would not load, by URL. Filled during preloading, so
+    // the count is known before the viewer ever reaches a broken one, and
+    // kept in step as images are retried.
+    const mFailures = new Map();
+
+    // Retries go out a few at a time. A rate limit is the usual reason to be
+    // retrying at all, and firing a whole thread at once would only earn
+    // another one.
+    const RETRY_CONCURRENCY = 3;
+    let bRetrying = false;
 
     // The three sites publish the same threads in very different markup, so
     // everything except these adapters is shared. An adapter only says where
@@ -162,8 +173,8 @@
                         : `${aImages.length - failedCount} of ${aImages.length} images preloaded, ${failedCount} unavailable`);
                 }
             }
-            oImg.onload = settle;
-            oImg.onerror = () => { failedCount++; settle(); };
+            oImg.onload = () => { mFailures.delete(url); settle(); };
+            oImg.onerror = () => { failedCount++; mFailures.set(url, null); settle(); };
             oImg.src = url;
             aPreloadedImages[index] = oImg;
         });
@@ -547,6 +558,111 @@
         }
     }
 
+    /**
+     * A failed response can sit in the browser cache, a 429 included, and a
+     * retry answered from that cache would fail exactly the same way. The
+     * parameter is only there to miss the cache; the canonical URL is what
+     * stays in aImages, in the panel link and in the saved file name.
+     */
+    function cacheBustedUrl(url) {
+        return url + (url.includes('?') ? '&' : '?') + 'slideshowRetry=' + Date.now();
+    }
+
+    function failedUrls() {
+        return aImages.filter(url => mFailures.has(url));
+    }
+
+    // Reload just the image on screen.
+    function retryCurrentImage() {
+        mFailures.delete(aImages[currentIndex]);
+        updateImage(true);
+    }
+
+    /**
+     * Reload every image that would not load, a few at a time. The slideshow
+     * stays usable throughout; only a toast reports the outcome.
+     */
+    function retryAllFailed() {
+        if (bRetrying) {
+            showToast('A retry is already running');
+            return;
+        }
+
+        const aQueue = failedUrls();
+        if (aQueue.length === 0) {
+            showToast('No images to retry');
+            return;
+        }
+
+        bRetrying = true;
+        const nTotal = aQueue.length;
+        let nRecovered = 0;
+        let nRunning = 0;
+
+        showToast(`Retrying ${nTotal} image${nTotal > 1 ? 's' : ''}…`);
+
+        function finish() {
+            bRetrying = false;
+            showToast(nRecovered === 0
+                ? `Still unavailable: ${nTotal} image${nTotal > 1 ? 's' : ''}`
+                : `Recovered ${nRecovered} of ${nTotal} image${nTotal > 1 ? 's' : ''}`);
+
+            // If the image on screen is one of the ones that came back, show
+            // it rather than leaving the viewer looking at a stale panel.
+            if (!mFailures.has(aImages[currentIndex])) {
+                updateImage(true);
+            }
+        }
+
+        function pump() {
+            if (aQueue.length === 0 && nRunning === 0) {
+                finish();
+                return;
+            }
+            while (aQueue.length > 0 && nRunning < RETRY_CONCURRENCY) {
+                const url = aQueue.shift();
+                nRunning++;
+                const oImg = new Image();
+                oImg.onload = () => {
+                    nRecovered++;
+                    mFailures.delete(url);
+                    aPreloadedImages[aImages.indexOf(url)] = oImg;
+                    nRunning--;
+                    pump();
+                };
+                oImg.onerror = () => {
+                    nRunning--;
+                    pump();
+                };
+                oImg.src = cacheBustedUrl(url);
+            }
+        }
+
+        pump();
+    }
+
+    function makePanelButton(sLabel, fnClick) {
+        const oButton = document.createElement('button');
+        oButton.type = 'button';
+        oButton.textContent = sLabel;
+        oButton.style.cssText = `
+            padding: 8px 16px;
+            background: rgba(255, 255, 255, 0.14);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            border-radius: 6px;
+            color: #fff;
+            font-family: Arial, sans-serif;
+            font-size: 14px;
+            cursor: pointer;
+        `;
+        oButton.addEventListener('click', e => {
+            e.preventDefault();
+            e.stopPropagation();
+            fnClick();
+        });
+        return oButton;
+    }
+
     function hideStatus() {
         const oStatus = document.getElementById('slideshow-status');
         if (oStatus) oStatus.style.display = 'none';
@@ -617,7 +733,18 @@
         oUrl.textContent = url;
         oUrl.style.cssText = 'font-size: 11px; opacity: 0.55; word-break: break-all;';
 
-        oStatus.append(oIcon, oTitle, oDetail, oLink, oUrl);
+        // Retry buttons. A rate limit clears on its own, so reloading is often
+        // all that is needed; a deleted file simply fails again.
+        const oActions = document.createElement('div');
+        oActions.style.cssText = 'display: flex; gap: 10px; flex-wrap: wrap; justify-content: center;';
+        oActions.appendChild(makePanelButton('Reload this image', retryCurrentImage));
+
+        const nFailed = failedUrls().length;
+        if (nFailed > 1) {
+            oActions.appendChild(makePanelButton(`Reload all ${nFailed} failed`, retryAllFailed));
+        }
+
+        oStatus.append(oIcon, oTitle, oDetail, oActions, oLink, oUrl);
         oStatus.style.display = 'flex';
 
         // The reason is filled in once known, so the panel is useful at once
@@ -628,8 +755,9 @@
         });
     }
 
-    // Update displayed image
-    function updateImage() {
+    // Update displayed image. bForceReload bypasses the browser cache, which
+    // is what a retry needs.
+    function updateImage(bForceReload) {
         const oImg = document.getElementById('slideshow-image');
         const oCounter = document.getElementById('slideshow-counter');
 
@@ -644,6 +772,7 @@
         function onLoaded() {
             if (bSettled || nToken !== nLoadToken) return;
             bSettled = true;
+            mFailures.delete(url);
             oImg.style.display = 'block';
             hideStatus();
             updateImageInfo();
@@ -658,6 +787,7 @@
             oImg.style.display = 'none';
             const oInfo = document.getElementById('slideshow-info');
             if (oInfo) oInfo.textContent = '';
+            mFailures.set(url, null);
             showError(url);
         }
 
@@ -666,7 +796,7 @@
 
         oImg.style.display = 'none';
         showLoading(url);
-        oImg.src = url;
+        oImg.src = bForceReload ? cacheBustedUrl(url) : url;
 
         // A cached image is already decoded when src is assigned, and would
         // otherwise sit behind the spinner waiting for an event that fired

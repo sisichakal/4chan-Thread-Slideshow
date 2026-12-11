@@ -2,7 +2,7 @@
 
 Userscript turning 4chan, 4archive and FoolFuuka archive threads into a keyboard-driven fullscreen slideshow.
 
-[![Userscript](https://img.shields.io/badge/userscript-v1.6-blue)](4chan-thread-slideshow.user.js) [![License: MIT](https://img.shields.io/badge/license-MIT-brightgreen)](LICENSE) [![No dependencies](https://img.shields.io/badge/dependencies-none-lightgrey)](#how-it-works)
+[![Userscript](https://img.shields.io/badge/userscript-v1.7-blue)](4chan-thread-slideshow.user.js) [![License: MIT](https://img.shields.io/badge/license-MIT-brightgreen)](LICENSE) [![No dependencies](https://img.shields.io/badge/dependencies-none-lightgrey)](#how-it-works)
 
 Threads bury their images behind thumbnails and endless scrolling. This script plays them as a fullscreen slideshow instead.
 
@@ -21,7 +21,7 @@ A panel in the middle of the screen says what is happening, in place of the brow
 | State | Shown |
 | --- | --- |
 | Loading | A spinner, **Loading…**, and the file name |
-| Broken | **Image unavailable**, the reason, and a link that opens the file in a new tab |
+| Broken | **Image unavailable**, the reason, two reload buttons, and a link that opens the file in a new tab |
 
 The reason is as precise as the browser allows, which depends on where the file lives:
 
@@ -29,6 +29,20 @@ The reason is as precise as the browser allows, which depends on where the file 
 - **Another host** — 4chan serves its files from `i.4cdn.org`, and the browser blocks the response before the script can read it. The panel says so plainly rather than guessing at a code. The link is there either way, so one click settles it.
 
 HTTP/2 drops the reason phrase, so a bare `429` arrives with an empty `statusText`. Common codes carry their own label for that reason.
+
+### Reloading
+
+Not every failure is final. A rate limit clears on its own, and so does a server hiccup, so the panel offers two ways back:
+
+- **Reload this image** — just the one on screen.
+- **Reload all N failed** — every image in the thread that would not load. It appears only when more than one has failed.
+
+Two details decide whether reloading actually helps:
+
+- A failed response can sit in the browser cache, a `429` included, and a plain reload would be answered from that cache and fail identically. Each retry therefore carries a throwaway parameter to miss it. The canonical URL is what stays in the thread list, in the panel link and in the saved file name.
+- Retries go out **three at a time**. A rate limit is the usual reason to be retrying at all, and firing a whole thread at once would only earn another one.
+
+The count is known before you ever reach a broken image, because preloading records every failure as it goes. A toast reports the outcome: `Recovered 3 of 7 images`, or `Still unavailable: 7 images`.
 
 ## Saving an image
 
@@ -80,6 +94,7 @@ A page that no adapter recognises is left untouched, since an `@match` can be wi
 
 ## History
 
+- **v1.7** — reload buttons on the error panel, for the current image or for every failed one at once. Retries miss the browser cache and go out three at a time, so a rate limit is not simply re-earned.
 - **v1.6** — saving an image from 4chan opened it in a tab instead of downloading it. `GM_download` now handles files the page may not read, and no failure path opens a tab any more.
 - **v1.5** — a loading panel in the middle of the screen, and a named reason plus a link whenever an image will not load. Preloading now counts failures too, where one dead file used to stop the "preloaded" notification from ever firing.
 - **v1.4** — FoolFuuka archives supported, starting with archiveofsins. Site detection moved from a single boolean to an adapter table, which is what made a third site practical.
