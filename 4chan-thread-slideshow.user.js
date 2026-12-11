@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         _4chan Thread Slideshow
 // @namespace    http://tampermonkey.net/
-// @version      1.4
+// @version      1.5
 // @description  Add slideshow functionality to 4chan, 4archive and FoolFuuka archive threads
 // @updateURL    https://raw.githubusercontent.com/sisichakal/4chan-Thread-Slideshow/main/4chan-thread-slideshow.user.js
 // @downloadURL  https://raw.githubusercontent.com/sisichakal/4chan-Thread-Slideshow/main/4chan-thread-slideshow.user.js
@@ -18,6 +18,10 @@
     let aImages = [];
     let bIsOpen = false;
     let aPreloadedImages = [];
+
+    // Incremented on every navigation. A load or error event that carries an
+    // older token belongs to an image the viewer has already left behind.
+    let nLoadToken = 0;
 
     // The three sites publish the same threads in very different markup, so
     // everything except these adapters is shared. An adapter only says where
@@ -140,14 +144,22 @@
         aPreloadedImages = [];
         let loadedCount = 0;
 
+        let failedCount = 0;
+
         aImages.forEach((url, index) => {
             const oImg = new Image();
-            oImg.onload = () => {
+            // Failures count towards the total too. Counting successes alone
+            // meant a single dead file kept the notification from ever firing.
+            function settle() {
                 loadedCount++;
                 if (loadedCount === aImages.length) {
-                    showToast('All images preloaded');
+                    showToast(failedCount === 0
+                        ? 'All images preloaded'
+                        : `${aImages.length - failedCount} of ${aImages.length} images preloaded, ${failedCount} unavailable`);
                 }
-            };
+            }
+            oImg.onload = settle;
+            oImg.onerror = () => { failedCount++; settle(); };
             oImg.src = url;
             aPreloadedImages[index] = oImg;
         });
@@ -190,7 +202,7 @@
         const url = aImages[currentIndex];
         const oDisplayedImg = document.getElementById('slideshow-image');
 
-        oInfo.textContent = 'Loading…';
+        oInfo.textContent = '';
 
         fetch(url, { method: 'HEAD' })
             .then(response => {
@@ -409,6 +421,7 @@
         const oImgContainer = document.createElement('div');
         oImgContainer.id = 'slideshow-image-container';
         oImgContainer.style.cssText = `
+            position: relative;
             width: 100%;
             height: 100%;
             display: flex;
@@ -428,9 +441,161 @@
             display: block;
         `;
         oImgContainer.appendChild(oImg);
+
+        // Centre panel: says what is happening instead of leaving the
+        // browser's broken-image icon to speak for itself.
+        const oStatus = document.createElement('div');
+        oStatus.id = 'slideshow-status';
+        oStatus.style.cssText = `
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            gap: 14px;
+            padding: 30px 38px;
+            max-width: min(700px, 86vw);
+            background: rgba(0, 0, 0, 0.72);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            border-radius: 12px;
+            color: #fff;
+            font-family: Arial, sans-serif;
+            text-align: center;
+            z-index: 10001;
+        `;
+        // Clicks inside the panel are for its link, not for the slideshow.
+        oStatus.addEventListener('click', e => e.stopPropagation());
+        oImgContainer.appendChild(oStatus);
+
         oOverlay.appendChild(oImgContainer);
 
         document.body.appendChild(oOverlay);
+    }
+
+    // A status code alone says little, and HTTP/2 drops the reason phrase,
+    // so 429 arrives with an empty statusText. These fill the gap.
+    const HTTP_LABELS = {
+        401: 'Authentication required',
+        403: 'Forbidden \u2014 the server refused the request',
+        404: 'Not found \u2014 the file is no longer on the server',
+        410: 'Gone \u2014 the file was deleted',
+        429: 'Rate limited \u2014 too many requests, try again in a moment',
+        451: 'Removed for legal reasons',
+        500: 'Server error',
+        502: 'Bad gateway',
+        503: 'Service unavailable',
+        504: 'Gateway timeout',
+    };
+
+    /**
+     * Name the reason an image would not load, as precisely as the browser
+     * allows. A file served from this page's own host answers with a real
+     * status. One served from elsewhere (4chan keeps its files on i.4cdn.org)
+     * does not: the browser blocks the response before the script can read
+     * it, and a missing file is then indistinguishable from a blocked one.
+     */
+    function diagnoseImage(url) {
+        if (navigator.onLine === false) {
+            return Promise.resolve('No network connection');
+        }
+        return fetch(url, { method: 'HEAD' })
+            .then(oResponse => {
+                const sLabel = HTTP_LABELS[oResponse.status] || oResponse.statusText;
+                return 'HTTP ' + oResponse.status + (sLabel ? ' \u2014 ' + sLabel : '');
+            })
+            .catch(() => 'No readable answer \u2014 the file is on another host, '
+                       + 'which does not let this page see the response');
+    }
+
+    function fileNameOf(url) {
+        try {
+            return decodeURIComponent(new URL(url).pathname.split('/').pop()) || url;
+        } catch (e) {
+            return url;
+        }
+    }
+
+    function hideStatus() {
+        const oStatus = document.getElementById('slideshow-status');
+        if (oStatus) oStatus.style.display = 'none';
+    }
+
+    function showLoading(url) {
+        const oStatus = document.getElementById('slideshow-status');
+        if (!oStatus) return;
+        oStatus.innerHTML = '';
+
+        const oSpinner = document.createElement('div');
+        oSpinner.style.cssText = `
+            width: 56px;
+            height: 56px;
+            border-radius: 50%;
+            border: 5px solid rgba(255, 255, 255, 0.22);
+            border-top-color: #fff;
+            animation: slideshow-spin 0.8s linear infinite;
+        `;
+
+        const oTitle = document.createElement('div');
+        oTitle.textContent = 'Loading\u2026';
+        oTitle.style.cssText = 'font-size: 24px; font-weight: bold;';
+
+        const oName = document.createElement('div');
+        oName.textContent = fileNameOf(url);
+        oName.style.cssText = 'font-size: 13px; opacity: 0.7; word-break: break-all;';
+
+        oStatus.append(oSpinner, oTitle, oName);
+        oStatus.style.display = 'flex';
+    }
+
+    function showError(url) {
+        const oStatus = document.getElementById('slideshow-status');
+        if (!oStatus) return;
+        oStatus.innerHTML = '';
+
+        const oIcon = document.createElement('div');
+        oIcon.textContent = '\u26a0';
+        oIcon.style.cssText = 'font-size: 46px; line-height: 1;';
+
+        const oTitle = document.createElement('div');
+        oTitle.textContent = 'Image unavailable';
+        oTitle.style.cssText = 'font-size: 24px; font-weight: bold;';
+
+        const oDetail = document.createElement('div');
+        oDetail.textContent = 'Checking why\u2026';
+        oDetail.style.cssText = 'font-size: 15px; opacity: 0.88;';
+
+        const oLink = document.createElement('a');
+        oLink.href = url;
+        oLink.target = '_blank';
+        oLink.rel = 'noopener';
+        oLink.textContent = 'Open ' + fileNameOf(url);
+        oLink.style.cssText = `
+            display: inline-block;
+            padding: 8px 16px;
+            background: rgba(255, 255, 255, 0.14);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            border-radius: 6px;
+            color: #fff;
+            text-decoration: none;
+            font-size: 14px;
+            word-break: break-all;
+        `;
+
+        const oUrl = document.createElement('div');
+        oUrl.textContent = url;
+        oUrl.style.cssText = 'font-size: 11px; opacity: 0.55; word-break: break-all;';
+
+        oStatus.append(oIcon, oTitle, oDetail, oLink, oUrl);
+        oStatus.style.display = 'flex';
+
+        // The reason is filled in once known, so the panel is useful at once
+        // rather than after a round trip.
+        const nToken = nLoadToken;
+        diagnoseImage(url).then(sReason => {
+            if (nToken === nLoadToken) oDetail.textContent = sReason;
+        });
     }
 
     // Update displayed image
@@ -440,9 +605,46 @@
 
         if (aImages.length === 0) return;
 
-        oImg.src = aImages[currentIndex];
+        const url = aImages[currentIndex];
+        const nToken = ++nLoadToken;
+        let bSettled = false;
+
         oCounter.textContent = `${currentIndex + 1} / ${aImages.length}`;
-        updateImageInfo();
+
+        function onLoaded() {
+            if (bSettled || nToken !== nLoadToken) return;
+            bSettled = true;
+            oImg.style.display = 'block';
+            hideStatus();
+            updateImageInfo();
+        }
+
+        function onFailed() {
+            if (bSettled || nToken !== nLoadToken) return;
+            bSettled = true;
+            // Hidden rather than left in place: an <img> with a dead src draws
+            // the browser's own broken-image icon, which is what the panel is
+            // there to replace.
+            oImg.style.display = 'none';
+            const oInfo = document.getElementById('slideshow-info');
+            if (oInfo) oInfo.textContent = '';
+            showError(url);
+        }
+
+        oImg.onload = onLoaded;
+        oImg.onerror = onFailed;
+
+        oImg.style.display = 'none';
+        showLoading(url);
+        oImg.src = url;
+
+        // A cached image is already decoded when src is assigned, and would
+        // otherwise sit behind the spinner waiting for an event that fired
+        // before the handler was attached.
+        if (oImg.complete) {
+            if (oImg.naturalWidth > 0) onLoaded();
+            else onFailed();
+        }
     }
 
     function nextImage() {
@@ -555,9 +757,17 @@
         }
     }, { passive: false });
 
+    // The spinner is the only rule that cannot be written inline.
+    function injectStyles() {
+        const oStyle = document.createElement('style');
+        oStyle.textContent = '@keyframes slideshow-spin { to { transform: rotate(360deg); } }';
+        document.head.appendChild(oStyle);
+    }
+
     // Initialise. An @match can be wider than the adapters, so a page none of
     // them recognises is left untouched rather than half-wired.
     if (SITE) {
+        injectStyles();
         createSlideshowButton();
         createSlideshowOverlay();
     }

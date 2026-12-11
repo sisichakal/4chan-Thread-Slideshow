@@ -2,7 +2,7 @@
 
 Userscript turning 4chan, 4archive and FoolFuuka archive threads into a keyboard-driven fullscreen slideshow.
 
-[![Userscript](https://img.shields.io/badge/userscript-v1.4-blue)](4chan-thread-slideshow.user.js) [![License: MIT](https://img.shields.io/badge/license-MIT-brightgreen)](LICENSE) [![No dependencies](https://img.shields.io/badge/dependencies-none-lightgrey)](#how-it-works)
+[![Userscript](https://img.shields.io/badge/userscript-v1.5-blue)](4chan-thread-slideshow.user.js) [![License: MIT](https://img.shields.io/badge/license-MIT-brightgreen)](LICENSE) [![No dependencies](https://img.shields.io/badge/dependencies-none-lightgrey)](#how-it-works)
 
 Threads bury their images behind thumbnails and endless scrolling. This script plays them as a fullscreen slideshow instead.
 
@@ -13,6 +13,22 @@ Threads bury their images behind thumbnails and endless scrolling. This script p
 - Driven from the keyboard, so you never go back to the thumbnails.
 
 Images are always taken at full resolution. On an archive that matters: the reverse-search links beside each post (View Same, Google, iqdb, SauceNAO) carry the thumbnail, and only the file link carries the original.
+
+## While it loads, and when it cannot
+
+A panel in the middle of the screen says what is happening, in place of the browser's own broken-image icon.
+
+| State | Shown |
+| --- | --- |
+| Loading | A spinner, **Loading…**, and the file name |
+| Broken | **Image unavailable**, the reason, and a link that opens the file in a new tab |
+
+The reason is as precise as the browser allows, which depends on where the file lives:
+
+- **Same host as the page** — the real status is readable, so the panel names it: `HTTP 404 — Not found`, `HTTP 403 — Forbidden`, `HTTP 429 — Rate limited`. Archives do rate-limit, and that one is worth telling apart from a deleted file: it clears on its own.
+- **Another host** — 4chan serves its files from `i.4cdn.org`, and the browser blocks the response before the script can read it. The panel says so plainly rather than guessing at a code. The link is there either way, so one click settles it.
+
+HTTP/2 drops the reason phrase, so a bare `429` arrives with an empty `statusText`. Common codes carry their own label for that reason.
 
 ## Where it runs
 
@@ -48,9 +64,11 @@ A page that no adapter recognises is left untouched, since an `@match` can be wi
 - Selectors track each site's current markup and will need updating when it changes.
 - The FoolFuuka adapter was checked against archiveofsins. Other archives running the same software should work unchanged, but none has been tested.
 - 4archive could not be reached while v1.4 was prepared, so its adapter is unchanged from v1.3 by construction rather than retested.
+- A file on another host cannot be diagnosed beyond "no readable answer": a deleted file and a blocked response look identical from the page. Only the link can tell them apart.
 
 ## History
 
+- **v1.5** — a loading panel in the middle of the screen, and a named reason plus a link whenever an image will not load. Preloading now counts failures too, where one dead file used to stop the "preloaded" notification from ever firing.
 - **v1.4** — FoolFuuka archives supported, starting with archiveofsins. Site detection moved from a single boolean to an adapter table, which is what made a third site practical.
 - **v1.3** — 4chan and 4archive.
 
