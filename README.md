@@ -2,7 +2,7 @@
 
 Userscript turning 4chan, 4archive and FoolFuuka archive threads into a keyboard-driven fullscreen slideshow.
 
-[![Userscript](https://img.shields.io/badge/userscript-v1.7-blue)](4chan-thread-slideshow.user.js) [![License: MIT](https://img.shields.io/badge/license-MIT-brightgreen)](LICENSE) [![No dependencies](https://img.shields.io/badge/dependencies-none-lightgrey)](#how-it-works)
+[![Userscript](https://img.shields.io/badge/userscript-v1.8-blue)](4chan-thread-slideshow.user.js) [![License: MIT](https://img.shields.io/badge/license-MIT-brightgreen)](LICENSE) [![No dependencies](https://img.shields.io/badge/dependencies-none-lightgrey)](#how-it-works)
 
 Threads bury their images behind thumbnails and endless scrolling. This script plays them as a fullscreen slideshow instead.
 
@@ -10,7 +10,7 @@ Threads bury their images behind thumbnails and endless scrolling. This script p
 
 - Opens every image in a thread as a fullscreen slideshow.
 - Works on live threads and on archive mirrors.
-- Driven from the keyboard, so you never go back to the thumbnails.
+- Driven from the keyboard on a desktop, and from swipes on a phone, so you never go back to the thumbnails.
 
 Images are always taken at full resolution. On an archive that matters: the reverse-search links beside each post (View Same, Google, iqdb, SauceNAO) carry the thumbnail, and only the file link carries the original.
 
@@ -29,6 +29,21 @@ The reason is as precise as the browser allows, which depends on where the file 
 - **Another host** — 4chan serves its files from `i.4cdn.org`, and the browser blocks the response before the script can read it. The panel says so plainly rather than guessing at a code. The link is there either way, so one click settles it.
 
 HTTP/2 drops the reason phrase, so a bare `429` arrives with an empty `statusText`. Common codes carry their own label for that reason.
+
+### Controls
+
+| | |
+| --- | --- |
+| `→` `space` / `←` | Next / previous image |
+| `Home` / `End` | First / last image |
+| Mouse wheel | Next / previous image |
+| **Swipe left / right** | Next / previous image |
+| `Ctrl+↓` | Save the image |
+| `Esc` | Close |
+
+The image follows your finger as you swipe and snaps back if you let go too early, so a swipe reads as dragging the picture aside rather than as an invisible button.
+
+A gesture is only taken as a swipe when it travels at least 45&nbsp;px, stays mostly horizontal, and takes under a second. Anything else is left alone: a tap, a pinch, a vertical scroll, and any gesture that starts on a control. The overlay declares `touch-action: pan-y pinch-zoom`, so vertical panning and pinch-to-zoom stay with the browser and only horizontal gestures reach the script.
 
 ### Reloading
 
@@ -91,9 +106,11 @@ A page that no adapter recognises is left untouched, since an `@match` can be wi
 - 4archive could not be reached while v1.4 was prepared, so its adapter is unchanged from v1.3 by construction rather than retested.
 - A file on another host cannot be diagnosed beyond "no readable answer": a deleted file and a blocked response look identical from the page. Only the link can tell them apart.
 - Tampermonkey asks once before the first cross-origin download, since `GM_download` is a granted API.
+- Swiping is deliberately horizontal only. Swipe-down-to-close was left out: it is too easy to trigger by accident while scrolling, and `Esc` or the close button already do the job.
 
 ## History
 
+- **v1.8** — swipe left or right to move between images on a touch screen, with the image following the finger.
 - **v1.7** — reload buttons on the error panel, for the current image or for every failed one at once. Retries miss the browser cache and go out three at a time, so a rate limit is not simply re-earned.
 - **v1.6** — saving an image from 4chan opened it in a tab instead of downloading it. `GM_download` now handles files the page may not read, and no failure path opens a tab any more.
 - **v1.5** — a loading panel in the middle of the screen, and a named reason plus a link whenever an image will not load. Preloading now counts failures too, where one dead file used to stop the "preloaded" notification from ever firing.

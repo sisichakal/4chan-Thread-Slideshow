@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         _4chan Thread Slideshow
 // @namespace    http://tampermonkey.net/
-// @version      1.7
+// @version      1.8
 // @description  Add slideshow functionality to 4chan, 4archive and FoolFuuka archive threads
 // @updateURL    https://raw.githubusercontent.com/sisichakal/4chan-Thread-Slideshow/main/4chan-thread-slideshow.user.js
 // @downloadURL  https://raw.githubusercontent.com/sisichakal/4chan-Thread-Slideshow/main/4chan-thread-slideshow.user.js
@@ -37,6 +37,16 @@
     // another one.
     const RETRY_CONCURRENCY = 3;
     let bRetrying = false;
+
+    // Swipe thresholds. A tap must not move the slideshow, and neither must a
+    // vertical gesture, so a swipe has to travel far enough, stay mostly
+    // horizontal, and not take all day.
+    const SWIPE_MIN_DISTANCE = 45;   // px
+    const SWIPE_MAX_OFF_AXIS = 0.8;  // |dy| allowed, as a share of |dx|
+    const SWIPE_MAX_DURATION = 1000; // ms
+
+    // The gesture in progress, or null.
+    let oSwipe = null;
 
     // The three sites publish the same threads in very different markup, so
     // everything except these adapters is shared. An adapter only says where
@@ -346,6 +356,10 @@
             background-color: #000;
             z-index: 10000;
             display: none;
+            /* pan-y leaves vertical panning and pinch-zoom to the browser and
+               hands horizontal gestures to the script, so a swipe is not
+               fighting the page scrolling underneath. */
+            touch-action: pan-y pinch-zoom;
         `;
 
         // Counter (top-left)
@@ -511,6 +525,8 @@
         oImgContainer.appendChild(oStatus);
 
         oOverlay.appendChild(oImgContainer);
+
+        bindSwipeNavigation(oOverlay);
 
         document.body.appendChild(oOverlay);
     }
@@ -795,6 +811,11 @@
         oImg.onerror = onFailed;
 
         oImg.style.display = 'none';
+        // A swipe leaves the previous image shifted and faded; the next one
+        // must not inherit that.
+        oImg.style.transition = 'none';
+        oImg.style.transform = 'translateX(0)';
+        oImg.style.opacity = '1';
         showLoading(url);
         oImg.src = bForceReload ? cacheBustedUrl(url) : url;
 
@@ -869,6 +890,103 @@
     function searchOnYandex() {
         if (aImages.length === 0) return;
         window.open(`https://yandex.com/images/search?rpt=imageview&url=${encodeURIComponent(aImages[currentIndex])}`, '_blank');
+    }
+
+    /**
+     * Touch navigation.
+     *
+     * The image follows the finger while the gesture is under way, so a swipe
+     * reads as dragging the picture aside rather than as a button press that
+     * happens to be invisible. Letting go either completes the move or snaps
+     * the image back.
+     */
+    function dragImageBy(nDx) {
+        const oImg = document.getElementById('slideshow-image');
+        if (!oImg) return;
+        oImg.style.transition = 'none';
+        oImg.style.transform = `translateX(${nDx}px)`;
+        oImg.style.opacity = String(Math.max(0.35, 1 - Math.abs(nDx) / 600));
+    }
+
+    function releaseImage() {
+        const oImg = document.getElementById('slideshow-image');
+        if (!oImg) return;
+        oImg.style.transition = 'transform 0.18s ease, opacity 0.18s ease';
+        oImg.style.transform = 'translateX(0)';
+        oImg.style.opacity = '1';
+    }
+
+    // Controls own their own touches: swiping must not steal the tap that
+    // saves an image, reloads one or opens a file. The toolbar is named
+    // explicitly because its buttons are <div>s carrying a click listener,
+    // which no element selector would catch — and it sits along the top edge,
+    // right where a thumb lands.
+    //
+    // The error panel's background is deliberately NOT listed: swiping past a
+    // broken image has to stay possible. Its own buttons and link are real
+    // <button> and <a> elements, so they are covered anyway.
+    function isInteractiveTarget(oTarget) {
+        return !!(oTarget && oTarget.closest
+            && oTarget.closest('#slideshow-toolbar, button, a, input, textarea, select'));
+    }
+
+    function bindSwipeNavigation(oOverlay) {
+        oOverlay.addEventListener('touchstart', e => {
+            // More than one finger is a pinch, which belongs to the browser.
+            if (!bIsOpen || e.touches.length !== 1 || isInteractiveTarget(e.target)) {
+                oSwipe = null;
+                return;
+            }
+            const oTouch = e.touches[0];
+            oSwipe = { x: oTouch.clientX, y: oTouch.clientY, time: Date.now() };
+        }, { passive: true });
+
+        oOverlay.addEventListener('touchmove', e => {
+            if (!oSwipe || e.touches.length !== 1) return;
+            const oTouch = e.touches[0];
+            const nDx = oTouch.clientX - oSwipe.x;
+            const nDy = oTouch.clientY - oSwipe.y;
+
+            // A gesture that starts off vertical is someone scrolling, not
+            // someone changing image. Hand it back untouched.
+            if (!oSwipe.horizontal) {
+                if (Math.abs(nDx) < 10 && Math.abs(nDy) < 10) return;
+                if (Math.abs(nDy) > Math.abs(nDx)) {
+                    oSwipe = null;
+                    return;
+                }
+                oSwipe.horizontal = true;
+            }
+
+            if (e.cancelable) e.preventDefault();
+            dragImageBy(nDx);
+        }, { passive: false });
+
+        oOverlay.addEventListener('touchend', e => {
+            if (!oSwipe) return;
+            const oTouch = e.changedTouches[0];
+            const nDx = oTouch.clientX - oSwipe.x;
+            const nDy = oTouch.clientY - oSwipe.y;
+            const nElapsed = Date.now() - oSwipe.time;
+            oSwipe = null;
+
+            releaseImage();
+
+            const bSwipe = Math.abs(nDx) >= SWIPE_MIN_DISTANCE
+                && Math.abs(nDy) <= Math.abs(nDx) * SWIPE_MAX_OFF_AXIS
+                && nElapsed <= SWIPE_MAX_DURATION;
+            if (!bSwipe) return;
+
+            // Swiping left pushes the current image away to the left, so the
+            // next one arrives — the direction a paper stack would move.
+            if (nDx < 0) nextImage();
+            else previousImage();
+        }, { passive: true });
+
+        oOverlay.addEventListener('touchcancel', () => {
+            oSwipe = null;
+            releaseImage();
+        }, { passive: true });
     }
 
     // Keyboard navigation
