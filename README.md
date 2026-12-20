@@ -2,7 +2,7 @@
 
 Userscript turning 4chan, 4archive and FoolFuuka archive threads into a keyboard-driven fullscreen slideshow.
 
-[![Userscript](https://img.shields.io/badge/userscript-v1.8-blue)](4chan-thread-slideshow.user.js) [![License: MIT](https://img.shields.io/badge/license-MIT-brightgreen)](LICENSE) [![No dependencies](https://img.shields.io/badge/dependencies-none-lightgrey)](#how-it-works)
+[![Userscript](https://img.shields.io/badge/userscript-v1.9-blue)](4chan-thread-slideshow.user.js) [![License: MIT](https://img.shields.io/badge/license-MIT-brightgreen)](LICENSE) [![No dependencies](https://img.shields.io/badge/dependencies-none-lightgrey)](#how-it-works)
 
 Threads bury their images behind thumbnails and endless scrolling. This script plays them as a fullscreen slideshow instead.
 
@@ -38,10 +38,13 @@ HTTP/2 drops the reason phrase, so a bare `429` arrives with an empty `statusTex
 | `Home` / `End` | First / last image |
 | Mouse wheel | Next / previous image |
 | **Swipe left / right** | Next / previous image |
+| **Tap the left / right edge** | Previous / next image |
 | `Ctrl+↓` | Save the image |
 | `Esc` | Close |
 
 The image follows your finger as you swipe and snaps back if you let go too early, so a swipe reads as dragging the picture aside rather than as an invisible button.
+
+Each edge is the outer 30% of the width. The middle 40% is deliberately inert: that is where the picture is being looked at, and a stray tap there should not move anything. A tap only counts when the finger barely moves and lifts within 400&nbsp;ms, so a press or a hesitant drag does nothing. On a large phone the edges are far easier to reach with a thumb than a full swipe across the screen.
 
 A gesture is only taken as a swipe when it travels at least 45&nbsp;px, stays mostly horizontal, and takes under a second. Anything else is left alone: a tap, a pinch, a vertical scroll, and any gesture that starts on a control. The overlay declares `touch-action: pan-y pinch-zoom`, so vertical panning and pinch-to-zoom stay with the browser and only horizontal gestures reach the script.
 
@@ -110,6 +113,7 @@ A page that no adapter recognises is left untouched, since an `@match` can be wi
 
 ## History
 
+- **v1.9** — tap the left or right edge of the screen to move between images.
 - **v1.8** — swipe left or right to move between images on a touch screen, with the image following the finger.
 - **v1.7** — reload buttons on the error panel, for the current image or for every failed one at once. Retries miss the browser cache and go out three at a time, so a rate limit is not simply re-earned.
 - **v1.6** — saving an image from 4chan opened it in a tab instead of downloading it. `GM_download` now handles files the page may not read, and no failure path opens a tab any more.

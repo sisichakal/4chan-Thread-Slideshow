@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         _4chan Thread Slideshow
 // @namespace    http://tampermonkey.net/
-// @version      1.8
+// @version      1.9
 // @description  Add slideshow functionality to 4chan, 4archive and FoolFuuka archive threads
 // @updateURL    https://raw.githubusercontent.com/sisichakal/4chan-Thread-Slideshow/main/4chan-thread-slideshow.user.js
 // @downloadURL  https://raw.githubusercontent.com/sisichakal/4chan-Thread-Slideshow/main/4chan-thread-slideshow.user.js
@@ -44,6 +44,14 @@
     const SWIPE_MIN_DISTANCE = 45;   // px
     const SWIPE_MAX_OFF_AXIS = 0.8;  // |dy| allowed, as a share of |dx|
     const SWIPE_MAX_DURATION = 1000; // ms
+
+    // Tap zones. A thumb reaches the edges of a big phone far more easily
+    // than it crosses the screen, so tapping a side is often quicker than
+    // swiping. The middle is left inert on purpose: that is where the picture
+    // is being looked at, and a stray tap there must not move anything.
+    const TAP_ZONE_SHARE = 0.3;  // share of the width taken by each side
+    const TAP_MAX_TRAVEL = 12;   // px, past this it is a drag, not a tap
+    const TAP_MAX_DURATION = 400; // ms, past this it is a press
 
     // The gesture in progress, or null.
     let oSwipe = null;
@@ -975,7 +983,21 @@
             const bSwipe = Math.abs(nDx) >= SWIPE_MIN_DISTANCE
                 && Math.abs(nDy) <= Math.abs(nDx) * SWIPE_MAX_OFF_AXIS
                 && nElapsed <= SWIPE_MAX_DURATION;
-            if (!bSwipe) return;
+
+            if (!bSwipe) {
+                // Not a swipe. A short, still touch near either edge moves
+                // through the thread; anything longer or further in is left
+                // alone, so a press or a hesitant drag does nothing.
+                const bTap = Math.abs(nDx) <= TAP_MAX_TRAVEL
+                    && Math.abs(nDy) <= TAP_MAX_TRAVEL
+                    && nElapsed <= TAP_MAX_DURATION;
+                if (!bTap) return;
+
+                const nZone = window.innerWidth * TAP_ZONE_SHARE;
+                if (oTouch.clientX <= nZone) previousImage();
+                else if (oTouch.clientX >= window.innerWidth - nZone) nextImage();
+                return;
+            }
 
             // Swiping left pushes the current image away to the left, so the
             // next one arrives — the direction a paper stack would move.
